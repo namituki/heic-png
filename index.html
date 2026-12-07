@@ -1,0 +1,280 @@
+
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HEIC to PNG Converter</title>
+
+<script src="https://cdn.jsdelivr.net/npm/heic2any/dist/heic2any.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+
+<style>
+* { box-sizing: border-box; }
+
+body {
+    margin: 0;
+    background: #f5f6f8;
+    color: #222;
+    font-family: -apple-system, BlinkMacSystemFont, sans-serif;
+    padding: 40px 20px;
+}
+
+main {
+    max-width: 720px;
+    margin: auto;
+    background: white;
+    padding: 32px;
+    border-radius: 18px;
+    box-shadow: 0 5px 25px #00000008;
+}
+
+h1 { font-size: 25px; }
+.sub { color: #888; font-size: 14px; }
+
+.drop {
+    border: 2px dashed #ccc;
+    border-radius: 14px;
+    padding: 45px 20px;
+    text-align: center;
+    margin: 25px 0;
+    cursor: pointer;
+}
+
+.drop:hover { background: #f7f9fc; }
+
+button {
+    border: 0;
+    padding: 13px 20px;
+    border-radius: 9px;
+    cursor: pointer;
+    font-size: 14px;
+    background: #222;
+    color: white;
+}
+
+button:disabled {
+    opacity: .4;
+    cursor: not-allowed;
+}
+
+.actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+}
+
+.progress {
+    height: 8px;
+    background: #eee;
+    border-radius: 10px;
+    overflow: hidden;
+    margin: 20px 0;
+}
+
+.bar {
+    height: 100%;
+    width: 0%;
+    background: #2878e5;
+    transition: width .2s;
+}
+
+#files {
+    margin-top: 20px;
+    font-size: 13px;
+}
+
+.file {
+    padding: 10px;
+    border-bottom: 1px solid #eee;
+    display: flex;
+    justify-content: space-between;
+}
+
+.status { color: #888; }
+.success { color: #15945b; }
+.error { color: #d33; }
+</style>
+</head>
+
+<body>
+<main>
+    <h1>HEIC → PNG Converter</h1>
+    <p class="sub">HEIC画像をPNGに一括変換</p>
+
+    <div class="drop" id="drop">
+        <h3>画像を選択またはドラッグ＆ドロップ</h3>
+        <p class="sub">.HEIC / .HEIF 対応</p>
+        <div class="actions" style="justify-content:center">
+            <button onclick="document.getElementById('picker').click()">
+                ファイルを選択
+            </button>
+            <button onclick="document.getElementById('folder').click()">
+                フォルダを選択
+            </button>
+        </div>
+    </div>
+
+    <input type="file" id="picker" accept=".heic,.heif" multiple hidden>
+    <input type="file" id="folder" webkitdirectory multiple hidden>
+
+    <div class="actions">
+        <button id="convert" disabled>PNGに変換</button>
+        <button id="download" disabled>ZIPで一括保存</button>
+    </div>
+
+    <div class="progress">
+        <div class="bar" id="bar"></div>
+    </div>
+
+    <p id="info" class="sub">ファイルを選択してください</p>
+    <div id="files"></div>
+</main>
+
+<script>
+let selectedFiles = [];
+let convertedFiles = [];
+
+const picker = document.getElementById("picker");
+const folder = document.getElementById("folder");
+const drop = document.getElementById("drop");
+
+function addFiles(files) {
+    const valid = Array.from(files).filter(file =>
+        /\.(heic|heif)$/i.test(file.name)
+    );
+
+    selectedFiles = [...selectedFiles, ...valid];
+
+    // 同名ファイルの重複を防止
+    selectedFiles = selectedFiles.filter((file, index, array) =>
+        array.findIndex(f =>
+            f.name === file.name && f.size === file.size &&
+            f.lastModified === file.lastModified
+        ) === index
+    );
+
+    convertedFiles = [];
+
+    document.getElementById("convert").disabled =
+        selectedFiles.length === 0;
+    document.getElementById("download").disabled = true;
+
+    renderFiles();
+}
+
+picker.onchange = e => addFiles(e.target.files);
+folder.onchange = e => addFiles(e.target.files);
+
+drop.ondragover = e => {
+    e.preventDefault();
+    drop.style.background = "#eef4ff";
+};
+
+drop.ondragleave = () => drop.style.background = "";
+
+drop.ondrop = e => {
+    e.preventDefault();
+    drop.style.background = "";
+    addFiles(e.dataTransfer.files);
+};
+
+function renderFiles() {
+    document.getElementById("files").innerHTML =
+        selectedFiles.map((file, i) => `
+            <div class="file">
+                <span>${i + 1}. ${escapeHTML(file.name)}</span>
+                <span class="status">待機中</span>
+            </div>
+        `).join("");
+
+    document.getElementById("info").textContent =
+        `${selectedFiles.length} ファイル選択中`;
+}
+
+function escapeHTML(str) {
+    return str.replace(/[&<>"']/g, c => ({
+        "&": "&amp;", "<": "&lt;", ">": "&gt;",
+        '"': "&quot;", "'": "&#39;"
+    })[c]);
+}
+
+document.getElementById("convert").onclick = async () => {
+    const btn = document.getElementById("convert");
+    btn.disabled = true;
+
+    convertedFiles = [];
+
+    const rows = document.querySelectorAll(".file");
+    const bar = document.getElementById("bar");
+    const info = document.getElementById("info");
+
+    for (let i = 0; i < selectedFiles.length; i++) {
+        const file = selectedFiles[i];
+        const status = rows[i].querySelector(".status");
+
+        status.textContent = "変換中...";
+
+        try {
+            const result = await heic2any({
+                blob: file,
+                toType: "image/png",
+                quality: 1
+            });
+
+            const blob = Array.isArray(result) ? result[0] : result;
+
+            const name = file.name.replace(/\.(heic|heif)$/i, "") + ".png";
+
+            convertedFiles.push({
+                name,
+                blob
+            });
+
+            status.textContent = "完了";
+            status.className = "success";
+
+        } catch (err) {
+            status.textContent = "変換失敗";
+            status.className = "error";
+        }
+
+        const progress = Math.round((i + 1) / selectedFiles.length * 100);
+        bar.style.width = progress + "%";
+
+        info.textContent =
+            `${i + 1} / ${selectedFiles.length} 件処理済み`;
+    }
+
+    document.getElementById("download").disabled =
+        convertedFiles.length === 0;
+
+    btn.disabled = false;
+
+    info.textContent =
+        `完了：${convertedFiles.length} / ${selectedFiles.length} 件`;
+};
+
+document.getElementById("download").onclick = async () => {
+    const zip = new JSZip();
+
+    convertedFiles.forEach(file => {
+        zip.file(file.name, file.blob);
+    });
+
+    const blob = await zip.generateAsync({
+        type: "blob"
+    });
+
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+
+    a.href = url;
+    a.download = "converted_png.zip";
+    a.click();
+
+    URL.revokeObjectURL(url);
+};
+</script>
+</body>
+</html>
